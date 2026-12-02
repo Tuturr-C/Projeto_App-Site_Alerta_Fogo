@@ -11,7 +11,8 @@ if (!SUPABASE_URL || !SUPABASE_SERVICE_KEY) {
 }
 
 const BUCKET = process.env.SUPABASE_BUCKET || 'fotos';
-const RAIO_FOCO_M = 100; // relatos a até 100 m entram no mesmo foco
+const RAIO_FOCO_M = 100; // relatos a até 100 m entram no mesmo foco...
+const JANELA_HORAS = 24; // ...se o último relato do foco chegou há no máximo 24 h
 const EXT_POR_MIME = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' };
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY, {
@@ -80,10 +81,17 @@ function formatarFoco(f) {
   };
 }
 
-// Filtro opcional por região (?lat=&lng=&raio_km=)
-function dentroDoRaio(item, { lat, lng, raioKm } = {}) {
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return true;
-  return distanciaM(lat, lng, item.latitude, item.longitude) <= (raioKm || 10) * 1000;
+// Filtro opcional por região (?lat=&lng=&raio_km=): devolve só os itens dentro do raio,
+// do mais perto ao mais longe, com o campo distancia_km.
+function filtrarPorRaio(lista, { lat, lng, raioKm } = {}) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return lista;
+  return lista
+    .map((item) => ({
+      ...item,
+      distancia_km: Math.round(distanciaM(lat, lng, item.latitude, item.longitude) / 10) / 100,
+    }))
+    .filter((item) => item.distancia_km <= (raioKm || 10))
+    .sort((a, b) => a.distancia_km - b.distancia_km);
 }
 
 // ---------- gravar ----------
@@ -92,7 +100,9 @@ async function acharOuCriarFoco(latitude, longitude, localNome) {
   const cos = Math.max(Math.cos((latitude * Math.PI) / 180), 0.01);
   const dLng = dLat / cos;
 
-  // busca só os focos da vizinhança e escolhe o mais próximo dentro do raio
+  const desde = new Date(Date.now() - JANELA_HORAS * 3600 * 1000).toISOString();
+
+  // busca só os focos da vizinhança (ativos nas últimas JANELA_HORAS) e escolhe o mais próximo
   const vizinhos = checar(
     await supabase
       .from('focos')
@@ -101,6 +111,7 @@ async function acharOuCriarFoco(latitude, longitude, localNome) {
       .lte('latitude', latitude + dLat)
       .gte('longitude', longitude - dLng)
       .lte('longitude', longitude + dLng)
+      .gte('atualizado_em', desde)
   );
 
   let melhor = null;
@@ -173,7 +184,7 @@ async function registrarRelato(dados) {
     }
 
     const total = await contar('relatos', (q) => q.eq('foco_id', foco.id));
-    return { relato_id: relato.id, foco_id: foco.id, novo_foco: novo, total_alertas: total };
+    return { id: relato.id, foco_id: foco.id, novo_foco: novo, total_alertas: total };
   } catch (err) {
     // desfaz o que já foi gravado: não deixa foto órfã nem relato/foco pela metade
     if (fotoArquivo) await supabase.storage.from(BUCKET).remove([fotoArquivo]);
@@ -191,7 +202,7 @@ async function listarFocos(params = {}) {
       .select('*, relatos(*)')
       .order('atualizado_em', { ascending: false })
   );
-  return data.map(formatarFoco).filter((f) => dentroDoRaio(f, params));
+  return filtrarPorRaio(data.map(formatarFoco), params);
 }
 
 async function buscarFoco(id) {
@@ -206,7 +217,7 @@ async function listarRelatos(params = {}) {
   const data = checar(
     await supabase.from('relatos').select('*').order('criado_em', { ascending: false })
   );
-  return data.map(formatarRelato).filter((r) => dentroDoRaio(r, params));
+  return filtrarPorRaio(data.map(formatarRelato), params);
 }
 
 // ---------- apagar (usado pelo Gerenciar.js) ----------
@@ -216,7 +227,8 @@ async function idsDoFoco(id) {
 }
 
 async function idsPorDescricao(texto) {
-  const data = checar(await supabase.from('relatos').select('id').eq('descricao', texto));
+  const exato = texto.replace(/[\\%_]/g, '\\$&'); // % e _ valem como letras comuns
+  const data = checar(await supabase.from('relatos').select('id').ilike('descricao', exato));
   return data.map((r) => r.id);
 }
 
