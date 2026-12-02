@@ -1,16 +1,7 @@
-// Ferramenta de linha de comando para ver e apagar dados do banco.
+// Ferramenta de linha de comando para ver e apagar dados do banco (Supabase).
 // Uso:  node gerenciar.js <comando> [argumento]
-const fs = require('fs');
-const path = require('path');
+// Precisa do arquivo json/.env com SUPABASE_URL e SUPABASE_SERVICE_KEY.
 const readline = require('readline');
-
-// Não cria um banco vazio por engano: confere se o arquivo existe antes de abrir.
-const CAMINHO_BANCO = process.env.DB_PATH || path.join(__dirname, 'alerte_fogo.db');
-if (!fs.existsSync(CAMINHO_BANCO)) {
-  console.error(`Banco não encontrado em ${CAMINHO_BANCO}`);
-  console.error('Rode este comando dentro da pasta do server.js e inicie o servidor ao menos uma vez (npm start) para o banco ser criado.');
-  process.exit(1);
-}
 const bd = require('./db');
 
 const [comando, argumento] = process.argv.slice(2);
@@ -50,8 +41,8 @@ function perguntar(texto) {
   return new Promise((resolve) => rl.question(texto, (r) => { rl.close(); resolve(r.trim()); }));
 }
 
-function listar() {
-  const focos = bd.listarFocos();
+async function listar() {
+  const focos = await bd.listarFocos();
   if (!focos.length) return console.log('Nenhum foco registrado.');
 
   console.log('\nFOCOS (cada foco agrupa os relatos feitos no mesmo local)\n');
@@ -77,20 +68,20 @@ function listar() {
 (async () => {
   switch (comando) {
     case 'listar':
-      listar();
+      await listar();
       break;
 
     case 'apagar-relato': {
       const id = exigirNumero(argumento, 'id do relato');
-      mostrarResultado(bd.apagarRelatos([id]));
+      mostrarResultado(await bd.apagarRelatos([id]));
       break;
     }
 
     case 'apagar-foco': {
       const id = exigirNumero(argumento, 'id do foco');
-      const ids = bd.idsDoFoco(id);
+      const ids = await bd.idsDoFoco(id);
       if (!ids.length) return console.log('Esse foco não existe ou já está vazio.');
-      mostrarResultado(bd.apagarRelatos(ids));
+      mostrarResultado(await bd.apagarRelatos(ids));
       break;
     }
 
@@ -99,20 +90,23 @@ function listar() {
         console.error('Informe o texto entre aspas. Exemplo: node gerenciar.js apagar-descricao "teste"');
         process.exit(1);
       }
-      const ids = bd.idsPorDescricao(argumento);
+      const ids = await bd.idsPorDescricao(argumento);
       if (!ids.length) return console.log('Nenhum relato com essa descrição.');
-      mostrarResultado(bd.apagarRelatos(ids));
+      mostrarResultado(await bd.apagarRelatos(ids));
       break;
     }
 
     case 'apagar-tudo': {
       const resposta = await perguntar('Isso apaga TODOS os relatos, focos e fotos. Digite SIM para continuar: ');
       if (resposta !== 'SIM') return console.log('Cancelado. Nada foi apagado.');
-      mostrarResultado(bd.apagarTudo());
+      mostrarResultado(await bd.apagarTudo());
       break;
     }
 
     default:
       ajuda();
   }
-})();
+})().catch((err) => {
+  console.error('Erro:', err.message || err);
+  process.exit(1);
+});

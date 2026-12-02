@@ -1,9 +1,8 @@
 const express = require('express');
 const multer = require('multer');
 const path = require('path');
-const crypto = require('crypto');
 const fs = require('fs');
-const bd = require('./db'); // banco, agrupamento de focos e consultas
+const bd = require('./db'); // banco (Supabase), agrupamento de focos e consultas
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -11,21 +10,17 @@ const PORT = process.env.PORT || 3000;
 // Este arquivo fica numa pasta ao lado de html, css, Icons, fonts (ex.: Projeto/json/).
 // O site (html, css, Icons, fonts) fica na pasta de cima.
 const RAIZ_SITE = path.join(__dirname, '..');
-// Só estas pastas ficam públicas (assim o banco e o server.js não são expostos).
+// Só estas pastas ficam públicas (assim o .env e o server.js não são expostos).
 // Se tiver outra pasta usada pelo site (ex.: 'img'), acrescente aqui.
 const PASTAS_PUBLICAS = ['html', 'css', 'js', 'Icons', 'fonts'];
 
 // ---------- Upload da foto ----------
-fs.mkdirSync(bd.UPLOAD_DIR, { recursive: true });
-
-const EXT_POR_MIME = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' };
+// A foto fica em memória e é enviada pelo db.js para o Storage do Supabase
+// (o nome do arquivo é aleatório, definido lá: nunca use o nome enviado pelo usuário).
+const EXT_POR_MIME = bd.EXT_POR_MIME;
 
 const upload = multer({
-  storage: multer.diskStorage({
-    destination: bd.UPLOAD_DIR,
-    // nome aleatório: nunca use o nome original enviado pelo usuário
-    filename: (req, file, cb) => cb(null, crypto.randomUUID() + EXT_POR_MIME[file.mimetype]),
-  }),
+  storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024, files: 1 }, // 10 MB, 1 foto
   fileFilter: (req, file, cb) =>
     cb(null, Object.prototype.hasOwnProperty.call(EXT_POR_MIME, file.mimetype)),
@@ -43,13 +38,11 @@ PASTAS_PUBLICAS.forEach((pasta) => {
   }
   app.use('/' + pasta, express.static(caminho));
 });
-app.use('/uploads', express.static(bd.UPLOAD_DIR));
 app.get('/', (req, res) => res.redirect('/html/Main.html'));
 
 // ---------- Receber um relato ----------
-app.post('/api/relatos', upload.single('foto'), (req, res) => {
+app.post('/api/relatos', upload.single('foto'), async (req, res) => {
   const foto = req.file;
-  const limpar = () => foto && fs.unlink(foto.path, () => {});
 
   try {
     const latitude = parseFloat(req.body.latitude);
@@ -60,34 +53,29 @@ app.post('/api/relatos', upload.single('foto'), (req, res) => {
 
     if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
         !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
-      limpar();
       return res.status(400).json({ erro: 'Escolha a localização do relato.' });
     }
     if (!TIPOS.includes(tipo)) {
-      limpar();
       return res.status(400).json({ erro: 'Selecione o tipo de ocorrência.' });
     }
     if (!descricao || descricao.length > 500) {
-      limpar();
       return res.status(400).json({ erro: 'Descreva o que você observou (até 500 caracteres).' });
     }
 
-    // grava o relato e já o coloca no foco certo (novo ou já existente perto dali)
-    const resultado = bd.registrarRelato({
+    // grava o relato e já o coloca no foco certo (novo ou já existente a até 100 m)
+    const resultado = await bd.registrarRelato({
       tipo,
       descricao,
       local_nome: (req.body.local_nome || '').trim().slice(0, 300) || null,
       origem_local: origem,
       latitude,
       longitude,
-      foto_arquivo: foto ? foto.filename : null,
-      foto_mime: foto ? foto.mimetype : null,
+      foto: foto ? { buffer: foto.buffer, mimetype: foto.mimetype } : null,
     });
 
     res.status(201).json({ ok: true, ...resultado });
   } catch (err) {
     console.error(err);
-    limpar();
     res.status(500).json({ erro: 'Erro ao salvar o relato.' });
   }
 });
@@ -103,18 +91,18 @@ function parametrosDeBusca(q) {
 }
 
 // Focos: cada item tem total_alertas e a lista de relatos dele.
-app.get('/api/focos', (req, res) => {
+app.get('/api/focos', async (req, res) => {
   try {
-    res.json(bd.listarFocos(parametrosDeBusca(req.query)));
+    res.json(await bd.listarFocos(parametrosDeBusca(req.query)));
   } catch (err) {
     console.error(err);
     res.status(500).json({ erro: 'Erro ao buscar focos.' });
   }
 });
 
-app.get('/api/focos/:id', (req, res) => {
+app.get('/api/focos/:id', async (req, res) => {
   try {
-    const foco = bd.buscarFoco(parseInt(req.params.id, 10));
+    const foco = await bd.buscarFoco(parseInt(req.params.id, 10));
     if (!foco) return res.status(404).json({ erro: 'Foco não encontrado.' });
     res.json(foco);
   } catch (err) {
@@ -124,9 +112,9 @@ app.get('/api/focos/:id', (req, res) => {
 });
 
 // Lista simples de relatos, sem agrupar (cada um traz o foco_id).
-app.get('/api/relatos', (req, res) => {
+app.get('/api/relatos', async (req, res) => {
   try {
-    res.json(bd.listarRelatos(parametrosDeBusca(req.query)));
+    res.json(await bd.listarRelatos(parametrosDeBusca(req.query)));
   } catch (err) {
     console.error(err);
     res.status(500).json({ erro: 'Erro ao buscar relatos.' });
