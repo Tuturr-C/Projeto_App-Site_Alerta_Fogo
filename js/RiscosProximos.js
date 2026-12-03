@@ -225,7 +225,6 @@ function desenharRelatos(relatos) {
         };
     });
 
-    renderizarLista();
 }
 
 //  Lista "Alertas próximos" 
@@ -435,64 +434,69 @@ function focosParaRelatos(focos) {
         });
 }
 
-var contadorRelatos = 0;
-
-function atualizarRelatos() {
-    var minhaBusca = ++contadorRelatos;
-
-    return buscarRelatos(posicaoUsuario)
-        .then(function (focos) {
-            if (minhaBusca !== contadorRelatos) return;   // resposta velha, ignora
-            console.log("Banco: " + focos.length + " foco(s) recebido(s)");
-            desenharRelatos(focosParaRelatos(focos));
-        })
-        .catch(function (erro) {
-            console.error("Falhou ao carregar os relatos:", erro);
-        });
-}
-
 var contadorBusca = 0;
 
 function atualizarFocos() {
-    atualizarRelatos();
     var minhaBusca = ++contadorBusca;
 
-    return buscarFocos(posicaoUsuario)
-        .then(function (features) {
-            if (minhaBusca !== contadorBusca) return;   // resposta velha, ignora
+    return Promise.allSettled([
+        buscarFocos(posicaoUsuario),      // INPE
+        buscarRelatos(posicaoUsuario)     // nosso banco
+    ]).then(function (res) {
+        if (minhaBusca !== contadorBusca) return;   // resposta velha, ignora
 
-            mostrarAlerta(features.length);
+        var inpe = res[0];
+        var banco = res[1];
+
+        // --- INPE ---
+        if (inpe.status === "fulfilled") {
+            var features = inpe.value;
             console.log("INPE: " + features.length + " foco(s) recebido(s)");
 
             desenharAreas(features);
             desenharFocos(features);
             alertasInpe = featuresParaAlertas(features);
-            renderizarLista();
 
             var novos = idsVistos
                 ? features.filter(function (f) { return !idsVistos.has(f.properties.foco_id); })
                 : [];
             idsVistos = new Set(features.map(function (f) { return f.properties.foco_id; }));
-
             if (novos.length) {
                 escrever("aviso-novos", novos.length + " novo(s) foco(s) de calor detectado(s)");
             }
+        } else {
+            console.error("Falhou ao buscar o INPE:", inpe.reason);
+        }
 
-            escrever("ultima-atualizacao",
-                "Atualizado às " + new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }));
+        // --- Banco (relatos de usuários) ---
+        if (banco.status === "fulfilled") {
+            console.log("Banco: " + banco.value.length + " foco(s) recebido(s)");
+            desenharRelatos(focosParaRelatos(banco.value));
+        } else {
+            console.error("Falhou ao buscar os relatos:", banco.reason);
+        }
 
-            ultimaAtualizacaoInpe = Date.now();
-        })
-        .catch(function (erro) {
-            if (minhaBusca !== contadorBusca) return;   // erro de busca velha, ignora
-
-            console.error("Falhou ao atualizar os focos do INPE:", erro);
+        // --- Se as duas falharam ---
+        if (inpe.status === "rejected" && banco.status === "rejected") {
             escrever("alerta-texto", "Não foi possível carregar os focos agora. Tente novamente em instantes.");
             var caixa = document.getElementById("lista-alertas");
             if (caixa && !alertasInpe.length && !alertasRelatos.length) {
                 caixa.innerHTML = '<p class="lista-vazia">Não foi possível carregar os alertas agora.</p>';
             }
-        });
+            return;
+        }
+
+        // --- Card e lista, uma vez só, com tudo junto ---
+        mostrarAlerta(alertasInpe.length + alertasRelatos.length);
+        escrever("alerta-contagem",
+            alertasInpe.length + " foco(s) de satélite · " +
+            alertasRelatos.length + " relato(s) de usuários");
+        renderizarLista();
+
+        escrever("ultima-atualizacao",
+            "Atualizado às " + new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }));
+        ultimaAtualizacaoInpe = Date.now();
+    });
 }
 
 atualizarFocos();
