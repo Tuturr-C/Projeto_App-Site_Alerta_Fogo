@@ -1,5 +1,3 @@
-
-
 // Mapa 
 var mapa = L.map("mapa").setView([-22.9099, -47.0626], 12);
 
@@ -41,8 +39,10 @@ var PESO_NIVEL = { critico: 4, alto: 3, moderado: 2, baixo: 1 };
 var ROTULO_NIVEL = { critico: "Crítico", alto: "Alto", moderado: "Moderado", baixo: "Baixo" };
 
 var TIPOS = {
-    calor: { rotulo: "Foco de calor", icone: "fa-fire-flame-curved" },
-    outro: { rotulo: "Alerta", icone: "fa-triangle-exclamation" }
+    calor:     { rotulo: "Foco de calor", icone: "fa-fire-flame-curved" },
+    vegetacao: { rotulo: "Fogo em vegetação", icone: "fa-tree" },
+    fumaca:    { rotulo: "Fumaça", icone: "fa-smog" },
+    outro:     { rotulo: "Alerta", icone: "fa-triangle-exclamation" }
 };
 var ROTULO_ORIGEM = { inpe: "Fonte: INPE", usuario: "Relato de usuário", exemplo: "Exemplo fictício" };
 
@@ -401,7 +401,7 @@ mapa.on("locationfound", function (e) {
 });
 
 mapa.on("locationerror", function () {
-    alert("Não foi possível obter sua localização.");
+    console.warn("Localização indisponível, mostrando Campinas.");
     pararRastreio();
 });
 
@@ -410,9 +410,57 @@ var INTERVALO = 10 * 60 * 1000;
 var idsVistos = null;
 var ultimaAtualizacaoInpe = 0;
 
+function dentroDaArea(lat, lng) {
+    if (posicaoUsuario) {
+        return mapa.distance(posicaoUsuario, [lat, lng]) <= RAIO_KM * 1000;
+    }
+    return lng >= BBOX_PADRAO[0] && lat >= BBOX_PADRAO[1] &&
+           lng <= BBOX_PADRAO[2] && lat <= BBOX_PADRAO[3];
+}
+
+function focosParaRelatos(focos) {
+    return focos
+        .filter(function (f) { return dentroDaArea(f.latitude, f.longitude); })
+        .map(function (f) {
+            var rel = (f.relatos && f.relatos[0]) || {};
+            return {
+                id: f.id,
+                tipo: rel.tipo || "outro",
+                nivel: f.total_alertas >= 3 ? "alto" : "moderado",
+                lat: f.latitude,
+                lng: f.longitude,
+                local: f.local_nome || "",
+                criadoEm: f.criado_em
+            };
+        });
+}
+
+var contadorRelatos = 0;
+
+function atualizarRelatos() {
+    var minhaBusca = ++contadorRelatos;
+
+    return buscarRelatos(posicaoUsuario)
+        .then(function (focos) {
+            if (minhaBusca !== contadorRelatos) return;   // resposta velha, ignora
+            console.log("Banco: " + focos.length + " foco(s) recebido(s)");
+            desenharRelatos(focosParaRelatos(focos));
+        })
+        .catch(function (erro) {
+            console.error("Falhou ao carregar os relatos:", erro);
+        });
+}
+
+var contadorBusca = 0;
+
 function atualizarFocos() {
+    atualizarRelatos();
+    var minhaBusca = ++contadorBusca;
+
     return buscarFocos(posicaoUsuario)
         .then(function (features) {
+            if (minhaBusca !== contadorBusca) return;   // resposta velha, ignora
+
             mostrarAlerta(features.length);
             console.log("INPE: " + features.length + " foco(s) recebido(s)");
 
@@ -436,6 +484,8 @@ function atualizarFocos() {
             ultimaAtualizacaoInpe = Date.now();
         })
         .catch(function (erro) {
+            if (minhaBusca !== contadorBusca) return;   // erro de busca velha, ignora
+
             console.error("Falhou ao atualizar os focos do INPE:", erro);
             escrever("alerta-texto", "Não foi possível carregar os focos agora. Tente novamente em instantes.");
             var caixa = document.getElementById("lista-alertas");
