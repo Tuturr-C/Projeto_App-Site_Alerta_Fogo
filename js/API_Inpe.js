@@ -1,7 +1,15 @@
 var WFS_URL = "https://terrabrasilis.dpi.inpe.br/queimadas/geoserver/dados_abertos/ows";
 var CAMADA = "dados_abertos:focos_48h_br_todosats";
+var RAIO_KM = 5;
+var BBOX_PADRAO = [-47.295277, -23.125570, -46.717627, -22.684889]; // Campinas
 
-function montarUrl(lonMin, latMin, lonMax, latMax) {
+function bboxDaPosicao(pos, raioKm) {
+    var dLat = raioKm / 111.32;
+    var dLon = raioKm / (111.32 * Math.cos(pos.lat * Math.PI / 180));
+    return [pos.lng - dLon, pos.lat - dLat, pos.lng + dLon, pos.lat + dLat];
+}
+
+function montarUrl(bbox) {
     var params = new URLSearchParams({
         service: "WFS",
         version: "1.0.0",
@@ -9,25 +17,19 @@ function montarUrl(lonMin, latMin, lonMax, latMax) {
         typeName: CAMADA,
         outputFormat: "application/json",
         maxFeatures: "500",
-        bbox: [lonMin, latMin, lonMax, latMax].join(",") + ",EPSG:4326"
+        bbox: bbox.join(",") + ",EPSG:4326"
     });
     return WFS_URL + "?" + params.toString();
 }
 
-function buscarFocos() {
-    var url = montarUrl(-47.295277, -23.125570, -46.717627, -22.684889);  // Região de Campinas
-
-
-    return fetch(url)
+function buscarFocos(pos) {
+    var bbox = pos ? bboxDaPosicao(pos, RAIO_KM) : BBOX_PADRAO;
+    return fetch(montarUrl(bbox))
         .then(function (resposta) {
-            if (!resposta.ok) {
-                throw new Error("Erro na resposta INPE " + resposta.status);
-            }
+            if (!resposta.ok) throw new Error("Erro na resposta INPE " + resposta.status);
             return resposta.json();
         })
-        .then(function (geojson) {
-            return geojson.features;
-        });
+        .then(function (geojson) { return geojson.features; });
 }
 
 

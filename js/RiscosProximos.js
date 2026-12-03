@@ -342,6 +342,7 @@ function atualizarNomeLocal(pos) {
 
 function pararRastreio() {
     posicaoUsuario = null;
+    atualizarFocos();
     renderizarLista();
     mapa.stopLocate();
     rastreando = false;
@@ -362,6 +363,12 @@ if (botao) {
             pararRastreio();
         }
     });
+}
+
+if (botao) {
+    mapa.locate({ watch: true, enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 });
+    rastreando = true;
+    botao.innerHTML = '<i class="fa-solid fa-location-crosshairs"></i> Parar de acompanhar';
 }
 
 mapa.on("locationfound", function (e) {
@@ -386,6 +393,7 @@ mapa.on("locationfound", function (e) {
     if (primeiraVez) {
         mapa.fitBounds(circuloRaio.getBounds());
         primeiraVez = false;
+        atualizarFocos();
     }
 
     escrever("local-detalhe", "Precisão de ±" + Math.round(e.accuracy) + " m · atualizando em tempo real");
@@ -403,7 +411,7 @@ var idsVistos = null;
 var ultimaAtualizacaoInpe = 0;
 
 function atualizarFocos() {
-    return buscarFocos()
+    return buscarFocos(posicaoUsuario)
         .then(function (features) {
             mostrarAlerta(features.length);
             console.log("INPE: " + features.length + " foco(s) recebido(s)");
