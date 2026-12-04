@@ -1,5 +1,3 @@
-
-
 // Mapa 
 var mapa = L.map("mapa").setView([-22.9099, -47.0626], 12);
 
@@ -41,8 +39,10 @@ var PESO_NIVEL = { critico: 4, alto: 3, moderado: 2, baixo: 1 };
 var ROTULO_NIVEL = { critico: "Crítico", alto: "Alto", moderado: "Moderado", baixo: "Baixo" };
 
 var TIPOS = {
-    calor: { rotulo: "Foco de calor", icone: "fa-fire-flame-curved" },
-    outro: { rotulo: "Alerta", icone: "fa-triangle-exclamation" }
+    calor:     { rotulo: "Foco de calor", icone: "fa-fire-flame-curved" },
+    vegetacao: { rotulo: "Fogo em vegetação", icone: "fa-tree" },
+    fumaca:    { rotulo: "Fumaça", icone: "fa-smog" },
+    outro:     { rotulo: "Alerta", icone: "fa-triangle-exclamation" }
 };
 var ROTULO_ORIGEM = { inpe: "Fonte: INPE", usuario: "Relato de usuário", exemplo: "Exemplo fictício" };
 
@@ -225,7 +225,6 @@ function desenharRelatos(relatos) {
         };
     });
 
-    renderizarLista();
 }
 
 //  Lista "Alertas próximos" 
@@ -342,6 +341,7 @@ function atualizarNomeLocal(pos) {
 
 function pararRastreio() {
     posicaoUsuario = null;
+    atualizarFocos();
     renderizarLista();
     mapa.stopLocate();
     rastreando = false;
@@ -362,6 +362,12 @@ if (botao) {
             pararRastreio();
         }
     });
+}
+
+if (botao) {
+    mapa.locate({ watch: true, enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 });
+    rastreando = true;
+    botao.innerHTML = '<i class="fa-solid fa-location-crosshairs"></i> Parar de acompanhar';
 }
 
 mapa.on("locationfound", function (e) {
@@ -386,6 +392,7 @@ mapa.on("locationfound", function (e) {
     if (primeiraVez) {
         mapa.fitBounds(circuloRaio.getBounds());
         primeiraVez = false;
+        atualizarFocos();
     }
 
     escrever("local-detalhe", "Precisão de ±" + Math.round(e.accuracy) + " m · atualizando em tempo real");
@@ -393,7 +400,7 @@ mapa.on("locationfound", function (e) {
 });
 
 mapa.on("locationerror", function () {
-    alert("Não foi possível obter sua localização.");
+    console.warn("Localização indisponível, mostrando Campinas.");
     pararRastreio();
 });
 
@@ -402,39 +409,94 @@ var INTERVALO = 10 * 60 * 1000;
 var idsVistos = null;
 var ultimaAtualizacaoInpe = 0;
 
+function dentroDaArea(lat, lng) {
+    if (posicaoUsuario) {
+        return mapa.distance(posicaoUsuario, [lat, lng]) <= RAIO_KM * 1000;
+    }
+    return lng >= BBOX_PADRAO[0] && lat >= BBOX_PADRAO[1] &&
+           lng <= BBOX_PADRAO[2] && lat <= BBOX_PADRAO[3];
+}
+
+function focosParaRelatos(focos) {
+    return focos
+        .filter(function (f) { return dentroDaArea(f.latitude, f.longitude); })
+        .map(function (f) {
+            var rel = (f.relatos && f.relatos[0]) || {};
+            return {
+                id: f.id,
+                tipo: rel.tipo || "outro",
+                nivel: f.total_alertas >= 3 ? "alto" : "moderado",
+                lat: f.latitude,
+                lng: f.longitude,
+                local: f.local_nome || "",
+                criadoEm: f.criado_em
+            };
+        });
+}
+
+var contadorBusca = 0;
+
 function atualizarFocos() {
-    return buscarFocos()
-        .then(function (features) {
-            mostrarAlerta(features.length);
+    var minhaBusca = ++contadorBusca;
+
+    return Promise.allSettled([
+        buscarFocos(posicaoUsuario),      // INPE
+        buscarRelatos(posicaoUsuario)     // nosso banco
+    ]).then(function (res) {
+        if (minhaBusca !== contadorBusca) return;   // resposta velha, ignora
+
+        var inpe = res[0];
+        var banco = res[1];
+
+        // --- INPE ---
+        if (inpe.status === "fulfilled") {
+            var features = inpe.value;
             console.log("INPE: " + features.length + " foco(s) recebido(s)");
 
             desenharAreas(features);
             desenharFocos(features);
             alertasInpe = featuresParaAlertas(features);
-            renderizarLista();
 
             var novos = idsVistos
                 ? features.filter(function (f) { return !idsVistos.has(f.properties.foco_id); })
                 : [];
             idsVistos = new Set(features.map(function (f) { return f.properties.foco_id; }));
-
             if (novos.length) {
                 escrever("aviso-novos", novos.length + " novo(s) foco(s) de calor detectado(s)");
             }
+        } else {
+            console.error("Falhou ao buscar o INPE:", inpe.reason);
+        }
 
-            escrever("ultima-atualizacao",
-                "Atualizado às " + new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }));
+        // --- Banco (relatos de usuários) ---
+        if (banco.status === "fulfilled") {
+            console.log("Banco: " + banco.value.length + " foco(s) recebido(s)");
+            desenharRelatos(focosParaRelatos(banco.value));
+        } else {
+            console.error("Falhou ao buscar os relatos:", banco.reason);
+        }
 
-            ultimaAtualizacaoInpe = Date.now();
-        })
-        .catch(function (erro) {
-            console.error("Falhou ao atualizar os focos do INPE:", erro);
+        // --- Se as duas falharam ---
+        if (inpe.status === "rejected" && banco.status === "rejected") {
             escrever("alerta-texto", "Não foi possível carregar os focos agora. Tente novamente em instantes.");
             var caixa = document.getElementById("lista-alertas");
             if (caixa && !alertasInpe.length && !alertasRelatos.length) {
                 caixa.innerHTML = '<p class="lista-vazia">Não foi possível carregar os alertas agora.</p>';
             }
-        });
+            return;
+        }
+
+        // --- Card e lista, uma vez só, com tudo junto ---
+        mostrarAlerta(alertasInpe.length + alertasRelatos.length);
+        escrever("alerta-contagem",
+            alertasInpe.length + " foco(s) de satélite · " +
+            alertasRelatos.length + " relato(s) de usuários");
+        renderizarLista();
+
+        escrever("ultima-atualizacao",
+            "Atualizado às " + new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }));
+        ultimaAtualizacaoInpe = Date.now();
+    });
 }
 
 atualizarFocos();
