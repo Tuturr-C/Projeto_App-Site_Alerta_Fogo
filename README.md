@@ -23,10 +23,10 @@ Explicação da estrutura de pastas e arquivos do projeto:
 Link para o protótipo no Figma: https://www.figma.com/design/HrHzpJbnl8Zfj18xfcN5tD/Sem-t%C3%ADtulo?node-id=0-1&t=r6co2pmuehQL5kAJ-1
 
 ## Integrantes
-- Arthur Henrique Silva Gerotto - HTML (Riscos Proximos), JS (Riscos Proximos), css (Geral)
-- Matheus Balbine Simões - HTML( Riscos Proximos), css( Geral)
-- Raquel Rubio de Souza - API (Geral), Pesquisa de Mercado (Geral)
-- Sophia Batista Joriatti - HTML( Informar Foco), css( Informar Foco), Banco de Dados ( Informar Foco)
+- Arthur Henrique Silva Gerotto - HTML (Riscos Proximos), JS (Riscos Proximos), CSS (Geral)
+- Matheus Balbine Simões - HTML( Riscos Proximos), CSS (Geral)
+- Raquel Rubio de Souza - JS (API), Pesquisa de Mercado (Geral)
+- Sophia Batista Joriatti - HTML( Informar Foco), CSS( Informar Foco), Banco de Dados ( Informar Foco)
 - Júlia Tiemi Muramoto - HTML (Pagina Desenvolvedores, Orientações), css (Pagina Desenvolvedores, Orientações)
 
 ## Status do Projeto
